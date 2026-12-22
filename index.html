@@ -1409,6 +1409,18 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
             <div class="form-group set-partner-1 set-partner-hb"><label>Delägare 1 (andel %)</label><input type="number" id="set-p1-share" min="0" max="100" value="50"></div>
             <div class="form-group set-partner-hb"><label>Delägare 2 (namn)</label><input type="text" id="set-p2-name" placeholder="Delägare 2"></div>
             <div class="form-group set-partner-hb"><label>Delägare 2 (andel %)</label><input type="number" id="set-p2-share" min="0" max="100" value="50"></div>
+            <div class="form-group">
+              <label for="set-invoice-prefix">Fakturaprefix (valfritt)</label>
+              <input type="text" id="set-invoice-prefix" placeholder="T.ex. 2026- eller F-" maxlength="16">
+            </div>
+            <div class="form-group">
+              <label for="set-next-invoice-no">Nästa fakturanummer</label>
+              <input type="number" id="set-next-invoice-no" min="1" step="1" value="1001">
+            </div>
+            <div class="form-group" style="grid-column: span 2; justify-content: flex-end;">
+              <label>Förhandsvisning nästa faktura</label>
+              <div id="set-invoice-preview" style="padding:7px 10px; border:1px solid var(--border); border-radius:8px; background:var(--surface-muted); font-size:13px; color:var(--text);"><strong>#1001</strong> (OCR beräknas av numret)</div>
+            </div>
             <div style="grid-column: 1 / -1;">
               <button type="submit" class="btn btn-primary">Spara inställningar</button>
             </div>
@@ -1602,7 +1614,10 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
   <dialog id="invoice-modal">
     <form id="invoice-form">
       <div class="card-header">
-        <h3 style="margin:0;">Skapa kundfaktura</h3>
+        <div>
+          <h3 style="margin:0;">Skapa kundfaktura</h3>
+          <div id="inv-number-preview" style="font-size:12px; color:var(--text-muted); margin-top:2px;">Nästa fakturanummer: #1001</div>
+        </div>
         <button type="button" class="btn btn-secondary btn-sm" id="btn-close-invoice-modal">✕</button>
       </div>
       <div class="form-grid" style="margin-bottom:12px;">
@@ -5582,9 +5597,27 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
       invoices: [],
       vouchers: [],
       gnucashExport: {},
+      invoicePrefix: "",
       nextInvoiceNumber: 1001,
       nextVoucherNumber: 1
     };
+  }
+  function formatInvoiceNo(invOrNum, prefix = state?.invoicePrefix || "") {
+    if (invOrNum && typeof invOrNum === "object") {
+      if (invOrNum.displayNumber)
+        return String(invOrNum.displayNumber);
+      const p = invOrNum.prefix ?? "";
+      return `${p}${invOrNum.number}`;
+    }
+    return `${prefix || ""}${invOrNum}`;
+  }
+  function updateInvoiceSeriesPreview() {
+    const prevEl = document.getElementById("set-invoice-preview");
+    if (!prevEl)
+      return;
+    const prefix = (document.getElementById("set-invoice-prefix")?.value || "").trim();
+    const num = Math.max(1, Math.floor(Number(document.getElementById("set-next-invoice-no")?.value) || state.nextInvoiceNumber || 1001));
+    prevEl.innerHTML = `<strong>#${esc(formatInvoiceNo(num, prefix))}</strong> (OCR beräknas av ${num})`;
   }
   function getGnucashExportLog() {
     if (!state.gnucashExport || typeof state.gnucashExport !== "object" || Array.isArray(state.gnucashExport)) {
@@ -6050,7 +6083,7 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
       const badge = inv.status === "paid" ? '<span class="badge badge-paid">Betald</span>' : isOverdue ? '<span class="badge badge-overdue">Förfallen</span>' : '<span class="badge badge-sent">Skickad</span>';
       return `
             <tr>
-              <td><strong>#${inv.number}</strong></td>
+              <td><strong>#${esc(formatInvoiceNo(inv))}</strong></td>
               <td><code>${esc(inv.ocr)}</code></td>
               <td>${esc(inv.customerName)}</td>
               <td>${esc(inv.date)}</td>
@@ -7153,6 +7186,13 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
     document.getElementById("set-p1-share").value = p[0]?.share ?? 50;
     document.getElementById("set-p2-name").value = p[1]?.name || "Delägare 2";
     document.getElementById("set-p2-share").value = p[1]?.share ?? 50;
+    const prefEl = document.getElementById("set-invoice-prefix");
+    if (prefEl)
+      prefEl.value = state.invoicePrefix || "";
+    const nextInvEl = document.getElementById("set-next-invoice-no");
+    if (nextInvEl)
+      nextInvEl.value = Math.max(1, Math.floor(Number(state.nextInvoiceNumber) || 1001));
+    updateInvoiceSeriesPreview();
     syncSettingsFormVisibility(form);
   }
   function addInvoiceRow(desc = "", qty = 1, price = 0) {
@@ -7188,6 +7228,11 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
   }
   function openInvoiceModal(prefill = null) {
     pendingInvoiceEntryIds = prefill?.entryIds || [];
+    const nextPrevEl = document.getElementById("inv-number-preview");
+    if (nextPrevEl) {
+      const nextNo = Math.max(1, Math.floor(Number(state.nextInvoiceNumber) || 1001));
+      nextPrevEl.textContent = `Nästa fakturanummer: #${formatInvoiceNo(nextNo, state.invoicePrefix || "")} (ändras under Inställningar)`;
+    }
     document.getElementById("inv-customer").value = prefill?.customerName || "";
     document.getElementById("inv-customer-addr").value = prefill?.customerAddr || "";
     document.getElementById("inv-date").value = todayISO();
@@ -7214,7 +7259,7 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
       </div>
       <div style="text-align:right;">
         <h1 style="margin:0; font-size:22pt;">FAKTURA</h1>
-        <div><strong>Fakturanr:</strong> #${inv.number}</div>
+        <div><strong>Fakturanr:</strong> #${esc(formatInvoiceNo(inv))}</div>
         <div><strong>OCR:</strong> ${esc(inv.ocr)}</div>
         <div><strong>Fakturadatum:</strong> ${esc(inv.date)}</div>
         <div><strong>Förfallodatum:</strong> ${esc(inv.dueDate)}</div>
@@ -7767,12 +7812,17 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
       const vatRate = Number(document.getElementById("inv-vat").value) || 0;
       const vatAmount = round2(subtotal * (vatRate / 100));
       const total = round2(subtotal + vatAmount);
-      const num = state.nextInvoiceNumber++;
+      const num = Math.max(1, Math.floor(Number(state.nextInvoiceNumber) || 1001));
+      state.nextInvoiceNumber = num + 1;
+      const prefix = String(state.invoicePrefix || "").trim();
+      const displayNumber = formatInvoiceNo(num, prefix);
       const date = document.getElementById("inv-date").value || todayISO();
       const terms = Number(document.getElementById("inv-terms").value) || 30;
       const inv = {
         id: `inv_${num}_${Date.now()}`,
         number: num,
+        prefix,
+        displayNumber,
         ocr: generateOCR(num),
         customerName: document.getElementById("inv-customer").value.trim(),
         customerAddr: document.getElementById("inv-customer-addr").value.trim(),
@@ -7798,7 +7848,7 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
       saveState();
       document.getElementById("invoice-modal").close();
       renderAll();
-      toast(`Faktura #${inv.number} skapad och bokförd!`);
+      toast(`Faktura #${formatInvoiceNo(inv)} skapad och bokförd!`);
     };
     document.getElementById("invoices-table-wrap").onclick = (e) => {
       const printBtn = e.target.closest("[data-print-inv]");
@@ -7818,7 +7868,7 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
         state.vouchers.push(buildInvoicePaymentVoucher(inv, inv.paidDate, state.nextVoucherNumber++));
         saveState();
         renderAll();
-        toast(`Faktura #${inv.number} markerad som betald & bokförd!`);
+        toast(`Faktura #${formatInvoiceNo(inv)} markerad som betald & bokförd!`);
       }
     };
     document.getElementById("btn-open-new-voucher").onclick = () => {
@@ -8051,10 +8101,34 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
           { name: document.getElementById("set-p2-name").value.trim() || "Delägare 2", share: Number(document.getElementById("set-p2-share").value) || 0 }
         ]
       };
+      const prefEl = document.getElementById("set-invoice-prefix");
+      const nextInvEl = document.getElementById("set-next-invoice-no");
+      if (prefEl)
+        state.invoicePrefix = prefEl.value.trim().slice(0, 16);
+      if (nextInvEl) {
+        const requested = Math.max(1, Math.floor(Number(nextInvEl.value) || state.nextInvoiceNumber || 1001));
+        const existingMax = (state.invoices || []).reduce((m, i) => Math.max(m, Number(i.number) || 0), 0);
+        if (existingMax > 0 && requested <= existingMax && requested !== state.nextInvoiceNumber) {
+          const ok = confirm(`Du har redan fakturor upp till nummer ${existingMax}.
+` + `Att sätta nästa fakturanummer till ${requested} kan ge dubbletter (inte tillåtet enligt bokföringslagen).
+
+` + `Vill du ändå ändra till ${requested}?`);
+          if (ok)
+            state.nextInvoiceNumber = requested;
+        } else {
+          state.nextInvoiceNumber = requested;
+        }
+      }
       saveState();
       renderAll();
       toast("Bolagsinställningar sparade!");
     };
+    const invPrefixInput = document.getElementById("set-invoice-prefix");
+    if (invPrefixInput)
+      invPrefixInput.oninput = updateInvoiceSeriesPreview;
+    const invNextInput = document.getElementById("set-next-invoice-no");
+    if (invNextInput)
+      invNextInput.oninput = updateInvoiceSeriesPreview;
     document.getElementById("btn-backup-export").onclick = () => {
       const fileName = `tidsrapport-ekonomi-backup-${todayISO()}.json`;
       const jsonText = JSON.stringify(state, null, 2);
