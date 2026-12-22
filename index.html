@@ -1008,6 +1008,12 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
             </p>
             <input type="file" id="import-file-input" accept=".json,application/json" style="display:none;">
           </div>
+          <div id="import-owner-folder-bar" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-top:12px; padding-top:12px; border-top:1px solid var(--border);">
+            <div id="import-owner-folder-status" style="font-size:12.5px; color:var(--text-muted);">
+              Koppla företagsmappen för att läsa in JSON-filer direkt från <code>Tidrapporter/</code>.
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-import-from-owner-folders">📂 Läs in från Tidrapporter/</button>
+          </div>
         </div>
 
         <div class="card">
@@ -4265,9 +4271,78 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
       return null;
     }
   }
-  async function ensureAllCompanySubfolders(employeeNames = []) {
+  function getOwnerTimeReportDirNames(company = {}) {
+    const form = company?.form || "HB";
+    const partners = Array.isArray(company?.partners) ? company.partners : [];
+    if (form === "EF") {
+      const raw = (partners[0]?.name || "").trim() || "Innehavare";
+      return [slugifyFolderName(raw, "Innehavare")];
+    }
+    if (form === "HB") {
+      const raw1 = (partners[0]?.name || "").trim() || "Delagare 1";
+      const raw2 = (partners[1]?.name || "").trim() || "Delagare 2";
+      const s1 = slugifyFolderName(raw1, "Delagare_1");
+      let s2 = slugifyFolderName(raw2, "Delagare_2");
+      if (s2.toLowerCase() === s1.toLowerCase())
+        s2 = `${s2}_2`;
+      return [s1, s2];
+    }
+    return [];
+  }
+  async function getOwnerTimeReportDirHandle(ownerName, { create = true } = {}) {
     if (!rootHandle)
-      return { subfolders: 0, employees: 0 };
+      return null;
+    const clean = slugifyFolderName(ownerName, "Agare");
+    const timeRoot = create ? await ensureCompanySubfolder("Tidrapporter") : await rootHandle.getDirectoryHandle("Tidrapporter", { create: false }).catch(() => null);
+    if (!timeRoot)
+      return null;
+    try {
+      return await timeRoot.getDirectoryHandle(clean, { create });
+    } catch {
+      return null;
+    }
+  }
+  async function listOwnerTimeReportFiles(company = {}) {
+    if (!rootHandle)
+      return [];
+    const timeRoot = await rootHandle.getDirectoryHandle("Tidrapporter", { create: false }).catch(() => null);
+    if (!timeRoot)
+      return [];
+    const results = [];
+    const readDirJson = async (dirHandle, folderLabel, ownerSlug) => {
+      try {
+        for await (const [name, entry] of dirHandle.entries()) {
+          if (entry.kind !== "file" || !name.toLowerCase().endsWith(".json"))
+            continue;
+          try {
+            const file = await entry.getFile();
+            const text = await file.text();
+            results.push({ folderLabel, ownerSlug, fileName: name, text, lastModified: file.lastModified || 0 });
+          } catch {}
+        }
+      } catch {}
+    };
+    await readDirJson(timeRoot, "Tidrapporter/", "");
+    const ownerDirs = getOwnerTimeReportDirNames(company);
+    const visited = new Set;
+    for (const dirName of ownerDirs) {
+      visited.add(dirName.toLowerCase());
+      const sub = await timeRoot.getDirectoryHandle(dirName, { create: false }).catch(() => null);
+      if (sub)
+        await readDirJson(sub, `Tidrapporter/${dirName}/`, dirName);
+    }
+    try {
+      for await (const [name, entry] of timeRoot.entries()) {
+        if (entry.kind !== "directory" || visited.has(name.toLowerCase()))
+          continue;
+        await readDirJson(entry, `Tidrapporter/${name}/`, name);
+      }
+    } catch {}
+    return results;
+  }
+  async function ensureAllCompanySubfolders(employeeNames = [], ownerNames = []) {
+    if (!rootHandle)
+      return { subfolders: 0, employees: 0, owners: 0 };
     let subfolders = 0;
     for (const name of COMPANY_SUBFOLDERS) {
       const dir = await ensureCompanySubfolder(name);
@@ -4280,9 +4355,15 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
       if (empDir)
         employees++;
     }
-    return { subfolders, employees };
+    let owners = 0;
+    for (const ownerName of ownerNames) {
+      const ownerDir = await getOwnerTimeReportDirHandle(ownerName, { create: true });
+      if (ownerDir)
+        owners++;
+    }
+    return { subfolders, employees, owners };
   }
-  async function pickCompanyFolder({ createSubfolderName = "", employeeNames = [] } = {}) {
+  async function pickCompanyFolder({ createSubfolderName = "", employeeNames = [], ownerNames = [] } = {}) {
     if (!isCompanyFolderSupported()) {
       throw new Error("Den här webbläsaren kan inte skapa eller skriva i mappar direkt (använd Chrome, Chromium, Edge eller Brave på datorn).");
     }
@@ -4305,7 +4386,7 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
     rootHandle = chosen;
     pendingHandle = null;
     await saveStoredHandle(rootHandle);
-    const counts = await ensureAllCompanySubfolders(employeeNames);
+    const counts = await ensureAllCompanySubfolders(employeeNames, ownerNames);
     notifyListeners();
     return { handle: rootHandle, createdCompanyDir, ...counts };
   }
@@ -5785,8 +5866,12 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
   function companyEmployeeFolderNames() {
     return (Array.isArray(state.employees) ? state.employees : []).map((e) => e.folderName?.split("/").pop() || e.name);
   }
+  function companyOwnerTimeReportFolderNames() {
+    return getOwnerTimeReportDirNames(state.company);
+  }
   function renderCompanyFolderUI() {
     const status = getCompanyFolderStatus();
+    const ownerDirs = companyOwnerTimeReportFolderNames();
     const sideStatus = document.getElementById("sidebar-company-folder-status");
     const sideBtn = document.getElementById("btn-sidebar-link-company-folder");
     if (sideStatus) {
@@ -5807,14 +5892,15 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
     }
     const banner = document.getElementById("company-folder-status");
     if (banner) {
+      const ownerHint = ownerDirs.length ? `<br><span style="font-size:12px;">Ägartidrapporter: ${ownerDirs.map((d) => `<code>Tidrapporter/${esc(d)}/</code>`).join(" ")}</span>` : "";
       if (status.connected) {
-        banner.innerHTML = `✅ <strong>Aktiv företagsmapp:</strong> <code>${esc(status.name)}</code><br><span style="font-size:12px;">Undermappar: ${COMPANY_SUBFOLDERS.map((s) => `<code>${esc(s)}/</code>`).join(" ")}</span>`;
+        banner.innerHTML = `✅ <strong>Aktiv företagsmapp:</strong> <code>${esc(status.name)}</code><br><span style="font-size:12px;">Undermappar: ${COMPANY_SUBFOLDERS.map((s) => `<code>${esc(s)}/</code>`).join(" ")}</span>${ownerHint}`;
       } else if (status.pending) {
         banner.innerHTML = `⏳ <strong>Sparad företagsmapp:</strong> <code>${esc(status.name)}</code> — klicka på <strong>Koppla / byt företagsmapp</strong> eller sidomenyns knapp för att återaktivera åtkomst.`;
       } else if (!status.supported) {
-        banner.innerHTML = `ℹ️ Den här webbläsaren kan inte koppla eller skapa mappar direkt för skrivning. Använd Chrome, Chromium, Edge eller Brave på datorn.`;
+        banner.innerHTML = `ℹ️ Den här webbläsaren kan inte koppla eller skapa mappar direkt för skrivning. Använd Chrome, Chromium, Edge eller Brave på datorn.${ownerHint}`;
       } else {
-        banner.innerHTML = `⚪ <strong>Ingen företagsmapp kopplad ännu.</strong> Välj en befintlig mapp eller skapa en ny företagsmapp inuti t.ex. din Google Drive-mapp.`;
+        banner.innerHTML = `⚪ <strong>Ingen företagsmapp kopplad ännu.</strong> Välj en befintlig mapp eller skapa en ny företagsmapp inuti t.ex. din Google Drive-mapp.${ownerHint}`;
       }
     }
     const showWhenConnected = status.connected ? "inline-flex" : "none";
@@ -5830,6 +5916,21 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
     const newNameEl = document.getElementById("company-folder-new-name");
     if (newNameEl && !newNameEl.value && state.company?.name) {
       newNameEl.placeholder = `T.ex. ${state.company.name}`;
+    }
+    const impFolderStatus = document.getElementById("import-owner-folder-status");
+    const impFolderBtn = document.getElementById("btn-import-from-owner-folders");
+    const folderTargets = ownerDirs.length ? ownerDirs.map((d) => `<code>Tidrapporter/${esc(d)}/</code>`).join(" &amp; ") : "<code>Tidrapporter/</code>";
+    if (impFolderStatus) {
+      if (status.connected) {
+        impFolderStatus.innerHTML = `✅ Läser JSON-filer från ${folderTargets} i <code>${esc(status.name)}</code>.`;
+      } else if (status.pending) {
+        impFolderStatus.innerHTML = `⏳ Sparad mapp <code>${esc(status.name)}</code> — klicka på knappen för att återaktivera och läsa från ${folderTargets}.`;
+      } else {
+        impFolderStatus.innerHTML = `Koppla företagsmappen (under Inställningar) för att läsa in direkt från ${folderTargets}.`;
+      }
+    }
+    if (impFolderBtn) {
+      impFolderBtn.disabled = !status.supported && !status.connected;
     }
   }
   function renderSidebar() {
@@ -5987,11 +6088,13 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
     if (names.includes(prevVal))
       filterSel.value = prevVal;
     const filteredEntries = state.importedEntries.filter((e) => filterSel.value === "all" || e.customerName === filterSel.value);
+    const formatOwnerSource = (slug) => slug ? String(slug).replace(/_/g, " ") : "";
     const eWrap = document.getElementById("imported-entries-wrap");
     if (filteredEntries.length === 0) {
       eWrap.innerHTML = `<div class="empty-state">Inga importerade pass ännu. Släpp en backupfil från Tidsrapport ovan.</div>`;
     } else {
       const companyOb = summarizeCompanyOb(filteredEntries);
+      const hasOwnerSource = filteredEntries.some((e) => e.ownerSource);
       const obBadges = (row) => (row.segments || []).filter((s) => s.category !== "normal" && s.hours > 0).map((s) => `<span class="badge badge-sent" title="${fmtDec(s.hours)} h × ${fmtDec(s.rate)} kr/h">${esc(s.label)} ${fmtDec(s.hours)} h</span>`).join(" ");
       const amountCell = (hours, amount, rate) => hours > 0 ? `${fmtDec(hours)} h · ${fmtKr(amount)}<br><span style="font-size:11px; color:var(--text-muted);">${fmtDec(rate)} kr/h</span>` : '<span style="color:var(--text-muted);">—</span>';
       const cats = companyOb.categories || [];
@@ -6002,7 +6105,7 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
         <thead>
           <tr>
             <th style="width:32px;"><input type="checkbox" id="imp-select-all"></th>
-            <th>Datum</th><th>Kund</th><th>Projekt / Beskrivning</th>
+            <th>Datum</th><th>Kund</th>${hasOwnerSource ? "<th>Ägare / Källa</th>" : ""}<th>Projekt / Beskrivning</th>
             <th class="num">Timmar</th><th class="num">OB (h / kr)</th><th class="num">Övertid (h / kr)</th>
             <th class="num">Belopp (exkl. moms)</th><th>Status</th>
           </tr>
@@ -6011,11 +6114,13 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
           ${filteredEntries.map((e, i) => {
         const ob = companyOb.rows[i] || { obHours: 0, obAmount: 0, obRate: 0, otHours: 0, otAmount: 0, otRate: 0, totalAmount: 0 };
         const badges = obBadges(ob);
+        const ownerLabel = formatOwnerSource(e.ownerSource);
         return `
             <tr>
               <td><input type="checkbox" class="imp-entry-cb" data-id="${esc(e.id)}" ${e.invoiced ? "disabled" : "checked"}></td>
               <td>${esc(e.date)}${e.startTime && e.endTime ? `<br><span style="font-size:11px; color:var(--text-muted);">${esc(e.startTime)}–${esc(e.endTime)}</span>` : ""}</td>
               <td><strong>${esc(e.customerName)}</strong></td>
+              ${hasOwnerSource ? `<td>${ownerLabel ? `<span class="badge badge-draft">${esc(ownerLabel)}</span>` : '<span style="color:var(--text-muted);">—</span>'}</td>` : ""}
               <td>${esc(e.project)}${e.desc ? " — " + esc(e.desc) : ""}${badges ? `<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">${badges}</div>` : ""}</td>
               <td class="num">${fmtDec(ob.hours)} h</td>
               <td class="num">${amountCell(ob.obHours, ob.obAmount, ob.obRate)}</td>
@@ -6025,7 +6130,7 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
             </tr>`;
       }).join("")}
           <tr style="background:var(--surface-muted); font-weight:700;">
-            <td colspan="4">Summa företagets OB &amp; övertid (utdebiterat till kunder, exkl. moms)</td>
+            <td colspan="${hasOwnerSource ? 5 : 4}">Summa företagets OB &amp; övertid (utdebiterat till kunder, exkl. moms)</td>
             <td class="num">${fmtDec(companyOb.totals.hours)} h</td>
             <td class="num">${companyOb.totals.obHours > 0 ? `${fmtDec(companyOb.totals.obHours)} h · ${fmtKr(companyOb.totals.obAmount)}` : "—"}</td>
             <td class="num">${companyOb.totals.otHours > 0 ? `${fmtDec(companyOb.totals.otHours)} h · ${fmtKr(companyOb.totals.otAmount)}` : "—"}</td>
@@ -6061,7 +6166,7 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
             <tr>
               <td>${esc(x.date)}</td>
               <td>${x.kind === "mileage" ? "\uD83D\uDE97 Milersättning" : "\uD83E\uDDFE Utlägg"}</td>
-              <td>${esc(x.desc)}${x.customerName ? ` <span style="color:var(--text-muted);">(${esc(x.customerName)})</span>` : ""}</td>
+              <td>${esc(x.desc)}${x.customerName ? ` <span style="color:var(--text-muted);">(${esc(x.customerName)})</span>` : ""}${x.ownerSource ? ` <span class="badge badge-draft">${esc(formatOwnerSource(x.ownerSource))}</span>` : ""}</td>
               <td><code>${esc(x.account)}</code></td>
               <td class="num">${fmtKr(x.amount)}</td>
               <td class="num">${fmtKr(x.vatAmount)}</td>
@@ -7741,6 +7846,53 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
         handleTidsrapportFile(fileInp.files[0]);
       fileInp.value = "";
     };
+    const impOwnerBtn = document.getElementById("btn-import-from-owner-folders");
+    if (impOwnerBtn) {
+      impOwnerBtn.onclick = async () => {
+        try {
+          const status = getCompanyFolderStatus();
+          if (!status.supported) {
+            toast("Den här webbläsaren kan inte läsa mappar direkt (använd Chrome, Chromium, Edge eller Brave på datorn).");
+            return;
+          }
+          if (status.pending && !status.connected) {
+            await reactivateCompanyFolder();
+          }
+          if (!getCompanyFolderHandle()) {
+            await pickCompanyFolder({
+              employeeNames: companyEmployeeFolderNames(),
+              ownerNames: companyOwnerTimeReportFolderNames()
+            });
+          }
+          const files = await listOwnerTimeReportFiles(state.company);
+          if (files.length === 0) {
+            const targets = companyOwnerTimeReportFolderNames();
+            const where = targets.length ? targets.map((d) => `Tidrapporter/${d}/`).join(", ") : "Tidrapporter/";
+            toast(`Hittade inga .json-filer i ${where}.`);
+            return;
+          }
+          let totalAddedE = 0, totalUpdatedE = 0, totalAddedX = 0, okFiles = 0, skippedFiles = 0;
+          for (const f of files) {
+            try {
+              const res = importTidsrapportJsonText(f.text, { ownerSlug: f.ownerSlug });
+              totalAddedE += res.addedE;
+              totalUpdatedE += res.updatedE;
+              totalAddedX += res.addedX;
+              okFiles++;
+            } catch {
+              skippedFiles++;
+            }
+          }
+          saveState();
+          renderAll();
+          const skipTxt = skippedFiles ? ` (${skippedFiles} hoppades över)` : "";
+          toast(`Läste in ${okFiles} fil${okFiles === 1 ? "" : "er"} från Tidrapporter/: ${totalAddedE} nya pass${totalUpdatedE ? `, ${totalUpdatedE} uppdaterade` : ""} och ${totalAddedX} utlägg${skipTxt}.`);
+        } catch (err) {
+          if (err?.name !== "AbortError")
+            toast("Kunde inte läsa från Tidrapporter/: " + err.message);
+        }
+      };
+    }
     document.getElementById("import-customer-filter").onchange = renderImportView;
     document.getElementById("btn-invoice-from-import").onclick = () => {
       const ids = Array.from(document.querySelectorAll(".imp-entry-cb:checked")).map((cb) => cb.dataset.id);
@@ -8137,6 +8289,9 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
       }
       saveState();
       renderAll();
+      if (getCompanyFolderHandle()) {
+        ensureAllCompanySubfolders(companyEmployeeFolderNames(), companyOwnerTimeReportFolderNames()).catch(() => {});
+      }
       toast("Bolagsinställningar sparade!");
     };
     const invPrefixInput = document.getElementById("set-invoice-prefix");
@@ -8163,13 +8318,15 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
         if (status.pending && !status.connected) {
           const ok = await reactivateCompanyFolder();
           if (ok) {
-            const counts = await ensureAllCompanySubfolders(companyEmployeeFolderNames());
-            toast(`Återaktiverade företagsmappen "${getCompanyFolderHandle().name}" (${counts.subfolders} verksamhetsmappar, ${counts.employees} personalmappar).`);
+            const counts = await ensureAllCompanySubfolders(companyEmployeeFolderNames(), companyOwnerTimeReportFolderNames());
+            const ownerTxt = counts.owners ? `, ${counts.owners} ägarmapp${counts.owners === 1 ? "" : "ar"}` : "";
+            toast(`Återaktiverade företagsmappen "${getCompanyFolderHandle().name}" (${counts.subfolders} verksamhetsmappar, ${counts.employees} personalmappar${ownerTxt}).`);
             return;
           }
         }
-        const res = await pickCompanyFolder({ employeeNames: companyEmployeeFolderNames() });
-        toast(`Kopplade företagsmappen "${res.handle.name}" (${res.subfolders} verksamhetsmappar, ${res.employees} personalmappar).`);
+        const res = await pickCompanyFolder({ employeeNames: companyEmployeeFolderNames(), ownerNames: companyOwnerTimeReportFolderNames() });
+        const ownerTxt = res.owners ? `, ${res.owners} ägarmapp${res.owners === 1 ? "" : "ar"}` : "";
+        toast(`Kopplade företagsmappen "${res.handle.name}" (${res.subfolders} verksamhetsmappar, ${res.employees} personalmappar${ownerTxt}).`);
       } catch (err) {
         if (err?.name !== "AbortError")
           toast("Kunde inte koppla företagsmapp: " + err.message);
@@ -8195,8 +8352,9 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
           return;
         }
         try {
-          const res = await pickCompanyFolder({ createSubfolderName: folderName, employeeNames: companyEmployeeFolderNames() });
-          toast(`Skapade företagsmappen "${res.handle.name}" med ${res.subfolders} undermappar och ${res.employees} personalmappar!`);
+          const res = await pickCompanyFolder({ createSubfolderName: folderName, employeeNames: companyEmployeeFolderNames(), ownerNames: companyOwnerTimeReportFolderNames() });
+          const ownerTxt = res.owners ? ` och ${res.owners} ägarmapp${res.owners === 1 ? "" : "ar"} under Tidrapporter/` : "";
+          toast(`Skapade företagsmappen "${res.handle.name}" med ${res.subfolders} undermappar, ${res.employees} personalmappar${ownerTxt}!`);
         } catch (err) {
           if (err?.name !== "AbortError")
             toast("Kunde inte skapa företagsmapp: " + err.message);
@@ -8208,8 +8366,9 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
       cfEnsureBtn.onclick = async () => {
         if (!getCompanyFolderHandle())
           return;
-        const counts = await ensureAllCompanySubfolders(companyEmployeeFolderNames());
-        toast(`Kontrollerade undermappar: ${counts.subfolders} verksamhetsmappar och ${counts.employees} personalmappar.`);
+        const counts = await ensureAllCompanySubfolders(companyEmployeeFolderNames(), companyOwnerTimeReportFolderNames());
+        const ownerTxt = counts.owners ? `, ${counts.owners} ägarmapp${counts.owners === 1 ? "" : "ar"} under Tidrapporter/` : "";
+        toast(`Kontrollerade undermappar: ${counts.subfolders} verksamhetsmappar, ${counts.employees} personalmappar${ownerTxt}.`);
       };
     }
     const cfBackupBtn = document.getElementById("btn-company-folder-backup");
@@ -8288,39 +8447,47 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
       esc
     });
   }
+  function importTidsrapportJsonText(jsonText, { ownerSlug = "" } = {}) {
+    const parsed = parseTidsrapportBackup(jsonText);
+    const idPrefix = ownerSlug ? `${ownerSlug}::` : "";
+    const existingExpIds = new Set(state.importedExpenses.map((e) => e.id));
+    let addedE = 0, updatedE = 0, addedX = 0;
+    parsed.customers.forEach((c) => {
+      const existing = state.customers.find((x) => x.id === c.id) || state.customers.find((x) => x.name === c.name);
+      if (existing)
+        Object.assign(existing, c, { id: existing.id });
+      else
+        state.customers.push(c);
+    });
+    parsed.entries.forEach((raw) => {
+      const e = idPrefix ? { ...raw, id: `${idPrefix}${raw.id}`, ownerSource: ownerSlug } : raw;
+      const idx = state.importedEntries.findIndex((x) => x.id === e.id);
+      if (idx === -1) {
+        state.importedEntries.push(e);
+        addedE++;
+        return;
+      }
+      const prev = state.importedEntries[idx];
+      if (!prev.invoiced) {
+        state.importedEntries[idx] = { ...prev, ...e, invoiced: false };
+        updatedE++;
+      }
+    });
+    parsed.expenses.forEach((raw) => {
+      const x = idPrefix ? { ...raw, id: `${idPrefix}${raw.id}`, ownerSource: ownerSlug } : raw;
+      if (!existingExpIds.has(x.id)) {
+        state.importedExpenses.push(x);
+        existingExpIds.add(x.id);
+        addedX++;
+      }
+    });
+    return { addedE, updatedE, addedX };
+  }
   function handleTidsrapportFile(file) {
     const reader = new FileReader;
     reader.onload = () => {
       try {
-        const parsed = parseTidsrapportBackup(reader.result);
-        const existingExpIds = new Set(state.importedExpenses.map((e) => e.id));
-        let addedE = 0, updatedE = 0, addedX = 0;
-        parsed.customers.forEach((c) => {
-          const existing = state.customers.find((x) => x.id === c.id) || state.customers.find((x) => x.name === c.name);
-          if (existing)
-            Object.assign(existing, c, { id: existing.id });
-          else
-            state.customers.push(c);
-        });
-        parsed.entries.forEach((e) => {
-          const idx = state.importedEntries.findIndex((x) => x.id === e.id);
-          if (idx === -1) {
-            state.importedEntries.push(e);
-            addedE++;
-            return;
-          }
-          const prev = state.importedEntries[idx];
-          if (!prev.invoiced) {
-            state.importedEntries[idx] = { ...prev, ...e, invoiced: false };
-            updatedE++;
-          }
-        });
-        parsed.expenses.forEach((x) => {
-          if (!existingExpIds.has(x.id)) {
-            state.importedExpenses.push(x);
-            addedX++;
-          }
-        });
+        const { addedE, updatedE, addedX } = importTidsrapportJsonText(reader.result);
         saveState();
         renderAll();
         toast(`Importerade ${addedE} pass${updatedE ? `, uppdaterade ${updatedE}` : ""} och ${addedX} utlägg från Tidsrapport!`);
