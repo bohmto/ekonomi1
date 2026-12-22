@@ -838,6 +838,7 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
             <option value="HB">Handelsbolag (HB)</option>
             <option value="EF">Enskild firma (EF)</option>
             <option value="AB">Aktiebolag (AB)</option>
+            <option value="EKF">Ekonomisk förening</option>
           </select>
           <select id="sidebar-industry-select" class="sidebar-select" aria-label="Välj bransch">
             <option value="transport">🚛 Åkeri &amp; Transport</option>
@@ -1364,7 +1365,7 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
         <div class="page-header">
           <div>
             <h1>Inställningar — Företag &amp; Backup</h1>
-            <p>Välj företagsform (HB, EF eller AB) och fyll i uppgifter för PDF-fakturor, SIE4 och skatteberäkning.</p>
+            <p>Välj företagsform (HB, EF, AB eller Ekonomisk förening) och fyll i uppgifter för PDF-fakturor, SIE4 och skatteberäkning.</p>
           </div>
         </div>
 
@@ -1377,6 +1378,7 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
                 <option value="HB">Handelsbolag (HB)</option>
                 <option value="EF">Enskild firma (EF)</option>
                 <option value="AB">Aktiebolag (AB)</option>
+                <option value="EKF">Ekonomisk förening</option>
               </select>
             </div>
             <div class="form-group">
@@ -1906,6 +1908,15 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
       { code: "2893", name: "Skulder till närstående / aktieägare (utlägg)", type: "liability", gnucash: "Skulder:Ägare:2893 Skuld till närstående" },
       { code: "2898", name: "Outtagen vinstutdelning", type: "liability", gnucash: "Skulder:Ägare:2898 Outtagen utdelning" },
       { code: "8910", name: "Skatt på årets resultat (Bolagsskatt)", type: "expense", gnucash: "Kostnader:Skatter:8910 Bolagsskatt" }
+    ],
+    EKF: [
+      { code: "2086", name: "Medlemsinsatser", type: "equity", gnucash: "Eget kapital:Ekonomisk förening:2086 Medlemsinsatser" },
+      { code: "2088", name: "Reservfond", type: "equity", gnucash: "Eget kapital:Ekonomisk förening:2088 Reservfond" },
+      { code: "2091", name: "Balanserad vinst eller förlust", type: "equity", gnucash: "Eget kapital:Ekonomisk förening:2091 Balanserad vinst" },
+      { code: "2099", name: "Årets resultat (eget kapital)", type: "equity", gnucash: "Eget kapital:Ekonomisk förening:2099 Årets resultat" },
+      { code: "2512", name: "Beräknad inkomstskatt (EKF)", type: "liability", gnucash: "Skulder:Skatter:2512 Beräknad inkomstskatt" },
+      { code: "2893", name: "Skulder till närstående / medlemmar (utlägg)", type: "liability", gnucash: "Skulder:Medlemmar:2893 Skuld till medlemmar" },
+      { code: "8910", name: "Skatt på årets resultat (Bolagsskatt)", type: "expense", gnucash: "Kostnader:Skatter:8910 Bolagsskatt" }
     ]
   };
   var PAYROLL_ACCOUNTS = [
@@ -1985,13 +1996,13 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
     ]
   };
   function getDynamicBasAccounts({ form = "HB", industry = "transport", hasEmployees = true } = {}) {
-    const safeForm = ["HB", "EF", "AB"].includes(form) ? form : "HB";
+    const safeForm = ["HB", "EF", "AB", "EKF"].includes(form) ? form : "HB";
     const safeInd = INDUSTRY_ACCOUNTS[industry] ? industry : "transport";
     const map = new Map;
     const addList = (list) => (list || []).forEach((acc) => map.set(acc.code, acc));
     addList(CORE_ACCOUNTS);
     addList(FORM_ACCOUNTS[safeForm]);
-    if (hasEmployees || safeForm === "AB") {
+    if (hasEmployees || safeForm === "AB" || safeForm === "EKF") {
       addList(PAYROLL_ACCOUNTS);
     }
     addList(INDUSTRY_ACCOUNTS[safeInd]);
@@ -2003,6 +2014,7 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
     ...FORM_ACCOUNTS.HB,
     ...FORM_ACCOUNTS.EF,
     ...FORM_ACCOUNTS.AB,
+    ...FORM_ACCOUNTS.EKF,
     ...PAYROLL_ACCOUNTS,
     ...Object.values(INDUSTRY_ACCOUNTS).flat()
   ].forEach((a) => {
@@ -2049,7 +2061,7 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
   }
 
   // ekonomi/js/exports.js
-  var COMPANY_FORM_LABEL = { HB: "Handelsbolag (HB)", EF: "Enskild firma (EF)", AB: "Aktiebolag (AB)" };
+  var COMPANY_FORM_LABEL = { HB: "Handelsbolag (HB)", EF: "Enskild firma (EF)", AB: "Aktiebolag (AB)", EKF: "Ekonomisk förening" };
   var PAY_SLIP_TYPE = "tidsrapport_pay_slip";
   var PAY_SLIP_VERSION = "1.0";
   function formatCompanyInfo(company = {}) {
@@ -2075,7 +2087,7 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
     if (c.swish)
       parts.push(`Swish: ${c.swish}`);
     const partnerList = (Array.isArray(c.partners) ? c.partners : []).filter((p) => p && p.name);
-    const relevantPartners = c.form === "EF" ? partnerList.slice(0, 1) : c.form === "AB" ? [] : partnerList;
+    const relevantPartners = c.form === "EF" ? partnerList.slice(0, 1) : c.form === "AB" || c.form === "EKF" ? [] : partnerList;
     if (relevantPartners.length > 0) {
       parts.push(`Delägare: ${relevantPartners.map((p) => `${p.name} ${Number(p.share) || 0}%`).join(", ")}`);
     }
@@ -3891,14 +3903,14 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
     });
   }
   function calculateCompanyFormSummary(companyForm, profit, partners, vouchers) {
-    const form = ["HB", "EF", "AB"].includes(companyForm) ? companyForm : "HB";
-    if (form === "AB") {
+    const form = ["HB", "EF", "AB", "EKF"].includes(companyForm) ? companyForm : "HB";
+    if (form === "AB" || form === "EKF") {
       const taxable = Math.max(0, round2(profit));
       const corpTax = Math.round(taxable * 0.206);
       const netProfit = round2(profit - corpTax);
       return {
-        form: "AB",
-        label: "Aktiebolag (AB)",
+        form,
+        label: form === "EKF" ? "Ekonomisk förening" : "Aktiebolag (AB)",
         profit: round2(profit),
         corpTaxRate: 20.6,
         corpTax,
@@ -3926,7 +3938,7 @@ dialog::backdrop { background: rgba(15, 23, 42, 0.5); }
   function buildAnnualSummary({ vouchers = [], company = {}, year, importedEntries = [] } = {}) {
     const y = Number(year) || new Date().getFullYear();
     const yStr = String(y);
-    const form = ["HB", "EF", "AB"].includes(company.form) ? company.form : "HB";
+    const form = ["HB", "EF", "AB", "EKF"].includes(company.form) ? company.form : "HB";
     const allVouchers = Array.isArray(vouchers) ? vouchers : [];
     const yearVouchers = allVouchers.filter((v) => String(v.date || "").startsWith(yStr));
     const untilYearEnd = allVouchers.filter((v) => String(v.date || "") && String(v.date) <= `${yStr}-12-31`);
@@ -5566,9 +5578,9 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
 
   // ekonomi/js/app.js
   var STORAGE_KEY = "tidsrapport_ekonomi_hb_v1";
-  var COMPANY_FORM_LABELS = { HB: "Handelsbolag", EF: "Enskild firma", AB: "Aktiebolag" };
-  var COMPANY_FORM_POSSESSIVE = { HB: "ditt handelsbolag", EF: "din enskilda firma", AB: "ditt aktiebolag" };
-  var COMPANY_FORM_OWNER_WORD = { HB: "delägare", EF: "ägare", AB: "aktieägare" };
+  var COMPANY_FORM_LABELS = { HB: "Handelsbolag", EF: "Enskild firma", AB: "Aktiebolag", EKF: "Ekonomisk förening" };
+  var COMPANY_FORM_POSSESSIVE = { HB: "ditt handelsbolag", EF: "din enskilda firma", AB: "ditt aktiebolag", EKF: "din ekonomiska förening" };
+  var COMPANY_FORM_OWNER_WORD = { HB: "delägare", EF: "ägare", AB: "aktieägare", EKF: "medlemmar" };
   var MONTH_NAMES_SV = ["Januari", "Februari", "Mars", "April", "Maj", "Juni", "Juli", "Augusti", "September", "Oktober", "November", "December"];
   function defaultState() {
     return {
@@ -5664,7 +5676,7 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
     const form = state.company.form || "HB";
     const formLabel = COMPANY_FORM_LABELS[form] || "Handelsbolag";
     const indLabel = getIndustryLabel(state.company.industry || "transport");
-    const empLabel = state.company.hasEmployees !== false || form === "AB" ? "inkl. personal/lön" : "utan anställda";
+    const empLabel = state.company.hasEmployees !== false || form === "AB" || form === "EKF" ? "inkl. personal/lön" : "utan anställda";
     return `${formLabel} (${form}) · ${indLabel} · ${empLabel}`;
   }
   function companyFileSlug() {
@@ -5852,6 +5864,8 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
     if (navTax) {
       if (form === "AB") {
         navTax.textContent = hasEmp ? "\uD83C\uDFE2 Bolagsskatt & Lön (AB)" : "\uD83C\uDFE2 Bolagsskatt & Ägarlön (AB)";
+      } else if (form === "EKF") {
+        navTax.textContent = hasEmp ? "\uD83C\uDFDB️ Föreningsskatt & Lön" : "\uD83C\uDFDB️ Föreningsskatt & Arvode";
       } else if (form === "EF") {
         navTax.textContent = hasEmp ? "\uD83D\uDC64 Egen firma, Uttag & Lön" : "\uD83D\uDC64 Egen firma & Eget uttag";
       } else {
@@ -5872,7 +5886,7 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
     const unpaidSum = unpaidInvoices.reduce((s, i) => s + (Number(i.total) || 0), 0);
     const form = state.company.form || "HB";
     const formLabel = COMPANY_FORM_LABELS[form] || "Handelsbolag";
-    const profitSub = form === "EF" ? "Tillhör innehavaren – beskattas hos dig" : form === "AB" ? "Beskattas med 20,6% bolagsskatt (8910/2512)" : "Fördelas på HB-delägarna";
+    const profitSub = form === "EF" ? "Tillhör innehavaren – beskattas hos dig" : form === "AB" || form === "EKF" ? "Beskattas med 20,6% bolagsskatt (8910/2512)" : "Fördelas på HB-delägarna";
     const dashSub = document.getElementById("dashboard-subtitle");
     if (dashSub)
       dashSub.textContent = `Samlad bild för ${COMPANY_FORM_POSSESSIVE[form]} (${formLabel}) — fakturering, kostnader, moms och kassaflöde.`;
@@ -6347,17 +6361,18 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
     <p style="font-size:12px; color:var(--text-muted); margin:8px 0 0;">Företagets egen OB (utdebiterad OB till kunder) beräknas med kundernas egna OB- och övertidspriser från Tidsrapport – per typ (Morgon-OB, Vardags-OB, Helg-OB, Övertid, Kval. övertid) och per kund. Vid fakturering blir varje typ en egen fakturarad.</p>`;
   }
   function annualTaxSectionHtml(d) {
-    if (d.form === "AB") {
+    if (d.form === "AB" || d.form === "EKF") {
+      const isEkf = d.form === "EKF";
       return `
       <table>
         <thead><tr><th>Post</th><th class="num">Belopp</th></tr></thead>
         <tbody>
           <tr><td>Resultat före skatt (intäkter − kostnader)</td><td class="num"><strong>${fmtKr(d.tax.profit)}</strong></td></tr>
           <tr><td>Beräknad bolagsskatt (${d.tax.corpTaxRate}%, konto 8910 / 2512)</td><td class="num">−${fmtKr(d.tax.corpTax)}</td></tr>
-          <tr style="background:var(--surface-muted); font-weight:700;"><td>Resultat efter bolagsskatt (utdelning / balanseras på 2091)</td><td class="num">${fmtKr(d.tax.netProfit)}</td></tr>
+          <tr style="background:var(--surface-muted); font-weight:700;"><td>${isEkf ? "Resultat efter bolagsskatt (reservfond 2088 / balanseras på 2091)" : "Resultat efter bolagsskatt (utdelning / balanseras på 2091)"}</td><td class="num">${fmtKr(d.tax.netProfit)}</td></tr>
         </tbody>
       </table>
-      <p style="font-size:12px; color:var(--text-muted); margin:10px 0 0;">I ett aktiebolag bokförs ägarens lön som vanlig lön (7010 + arbetsgivaravgifter 31,42%) och uttag är inte tillåtna.</p>
+      <p style="font-size:12px; color:var(--text-muted); margin:10px 0 0;">${isEkf ? "I en ekonomisk förening bokförs lön/arvode till arbetande medlemmar eller styrelse som vanlig lön (7010 + arbetsgivaravgifter 31,42%) och egna uttag är inte tillåtna." : "I ett aktiebolag bokförs ägarens lön som vanlig lön (7010 + arbetsgivaravgifter 31,42%) och uttag är inte tillåtna."}</p>
     `;
     }
     const ownerWord = d.form === "EF" ? "Innehavare" : "Delägare";
@@ -6560,7 +6575,7 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
 
     <div class="card">
       <div class="card-header">
-        <h2 class="card-title">\uD83D\uDCBC Skatt &amp; ${d.form === "AB" ? "bolagsskatt" : d.form === "EF" ? "innehavare" : "delägare"} ${d.year}</h2>
+        <h2 class="card-title">\uD83D\uDCBC Skatt &amp; ${d.form === "AB" || d.form === "EKF" ? "bolagsskatt" : d.form === "EF" ? "innehavare" : "delägare"} ${d.year}</h2>
       </div>
       ${annualTaxSectionHtml(d)}
     </div>
@@ -6692,8 +6707,8 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
     let taxTitle = "Skatt & ägare";
     let taxHead = "";
     let taxBody = "";
-    if (d.form === "AB") {
-      taxTitle = "Resultat & bolagsskatt (AB)";
+    if (d.form === "AB" || d.form === "EKF") {
+      taxTitle = d.form === "EKF" ? "Resultat & bolagsskatt (Ekonomisk förening)" : "Resultat & bolagsskatt (AB)";
       taxHead = '<th>Post</th><th class="num">Belopp</th>';
       taxBody = `
       <tr><td>Resultat före skatt</td><td class="num">${fmtKr(d.tax.profit)}</td></tr>
@@ -6750,7 +6765,7 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
     ${sectionTable(taxTitle, taxHead, taxBody)}
 
     <div class="inv-print-footer">
-      <div><strong>Org.nr:</strong> ${esc(c.orgNr || "—")}<br>${esc(d.formLabel)}${c.form === "AB" ? "" : "<br>Godkänd för F-skatt"}</div>
+      <div><strong>Org.nr:</strong> ${esc(c.orgNr || "—")}<br>${esc(d.formLabel)}${c.form === "AB" || c.form === "EKF" ? "" : "<br>Godkänd för F-skatt"}</div>
       <div><strong>Momsreg.nr:</strong> ${esc(c.vatNr || "—")}</div>
       <div><strong>Betalning:</strong> ${esc(c.bg || "—")}${c.swish ? `<br>Swish: ${esc(c.swish)}` : ""}</div>
     </div>
@@ -6799,20 +6814,21 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
     const payTitleEl = document.getElementById("payroll-card-title");
     const wrap = document.getElementById("hb-partners-wrap");
     if (payrollCard) {
-      payrollCard.style.display = hasEmp || form === "AB" ? "block" : "none";
+      payrollCard.style.display = hasEmp || form === "AB" || form === "EKF" ? "block" : "none";
     }
-    if (form === "AB") {
-      titleEl.textContent = hasEmp ? "Aktiebolag (AB) — Bolagsskatt & Lön" : "Aktiebolag (AB) — Bolagsskatt & Ägarlön";
+    if (form === "AB" || form === "EKF") {
+      const isEkf = form === "EKF";
+      titleEl.textContent = isEkf ? hasEmp ? "Ekonomisk förening — Bolagsskatt & Lön" : "Ekonomisk förening — Bolagsskatt & Arvode" : hasEmp ? "Aktiebolag (AB) — Bolagsskatt & Lön" : "Aktiebolag (AB) — Bolagsskatt & Ägarlön";
       subEl.textContent = "Beräkning av bolagsskatt (20,6%), resultat efter skatt samt lönekalkyl & lönespec.";
-      noticeEl.innerHTML = "<strong>Aktiebolag-kom ihåg:</strong> I ett AB är <strong>eget uttag inte tillåtet</strong> (låneförbud). Ägare tar istället ut vanlig <strong>lön</strong> (7010 + 7510 arbetsgivaravgifter 31,42%) eller aktieutdelning ur vinst efter <strong>20,6% bolagsskatt</strong> (8910 / 2512).";
-      cardTitleEl.textContent = "Resultat & bolagsskatt (AB)";
+      noticeEl.innerHTML = isEkf ? "<strong>Ekonomisk förening-kom ihåg:</strong> En ekonomisk förening är en egen juridisk person, så <strong>eget uttag är inte tillåtet</strong>. Lön/arvode till arbetande medlemmar eller styrelse bokförs som vanlig <strong>lön</strong> (7010 + 7510 arbetsgivaravgifter 31,42%), och överskott beskattas med <strong>20,6% bolagsskatt</strong> (8910 / 2512). Medlemsinsatser bokförs på konto <code>2086</code> och reservfond på <code>2088</code>." : "<strong>Aktiebolag-kom ihåg:</strong> I ett AB är <strong>eget uttag inte tillåtet</strong> (låneförbud). Ägare tar istället ut vanlig <strong>lön</strong> (7010 + 7510 arbetsgivaravgifter 31,42%) eller aktieutdelning ur vinst efter <strong>20,6% bolagsskatt</strong> (8910 / 2512).";
+      cardTitleEl.textContent = isEkf ? "Resultat & bolagsskatt (Ekonomisk förening)" : "Resultat & bolagsskatt (AB)";
       withdrawalCard.style.display = "none";
       if (historyCard)
         historyCard.style.display = "none";
-      setText("hb-withdrawal-title", "Registrera eget uttag / insättning (gäller ej AB)");
-      setText("hb-w-partner-label", "Ägare");
+      setText("hb-withdrawal-title", isEkf ? "Registrera eget uttag / insättning (gäller ej ekonomisk förening)" : "Registrera eget uttag / insättning (gäller ej AB)");
+      setText("hb-w-partner-label", isEkf ? "Medlem" : "Ägare");
       setText("hb-withdrawals-history-title", "Bokförda egna uttag, F-skatt & insättningar (Kontoklass 2)");
-      payTitleEl.textContent = hasEmp ? "Lönekalkylator & Lönespec (ägare & anställda i AB)" : "Lönekalkylator & Lönespec (ägarlön i AB)";
+      payTitleEl.textContent = isEkf ? hasEmp ? "Lönekalkylator & Lönespec (medlemmar & anställda)" : "Lönekalkylator & Lönespec (arvode / lön i ekonomisk förening)" : hasEmp ? "Lönekalkylator & Lönespec (ägare & anställda i AB)" : "Lönekalkylator & Lönespec (ägarlön i AB)";
       wrap.innerHTML = `
       <div class="table-wrap">
         <table>
@@ -6821,7 +6837,7 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
             <tr><td>Resultat före skatt (intäkter − kostnader)</td><td class="num"><strong>${fmtKr(summary.profit)}</strong></td></tr>
             <tr><td>Beräknad bolagsskatt (${summary.corpTaxRate}%, konto 8910 / 2512)</td><td class="num">−${fmtKr(summary.corpTax)}</td></tr>
             <tr style="background:var(--surface-muted); font-weight:700;">
-              <td>Resultat efter bolagsskatt (utdelning / balanseras på 2091)</td>
+              <td>${isEkf ? "Resultat efter bolagsskatt (reservfond 2088 / balanseras på 2091)" : "Resultat efter bolagsskatt (utdelning / balanseras på 2091)"}</td>
               <td class="num">${fmtKr(summary.netProfit)}</td>
             </tr>
           </tbody>
@@ -7157,7 +7173,7 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
   }
   function syncSettingsFormVisibility(form) {
     document.querySelectorAll(".set-partner-1").forEach((el) => {
-      el.style.display = form === "AB" ? "none" : "flex";
+      el.style.display = form === "AB" || form === "EKF" ? "none" : "flex";
     });
     document.querySelectorAll(".set-partner-hb").forEach((el) => {
       el.style.display = form === "HB" ? "flex" : "none";
@@ -7613,8 +7629,8 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
       form: keepForm,
       industry: keepIndustry,
       hasEmployees: keepHasEmp,
-      name: keepForm === "AB" ? "Nordväst Transport AB" : keepForm === "EF" ? "Nordväst Transport" : "Nordväst Transport HB",
-      orgNr: keepForm === "AB" ? "559123-4567" : "969712-3456",
+      name: keepForm === "AB" ? "Nordväst Transport AB" : keepForm === "EKF" ? "Nordväst Transport ek. för." : keepForm === "EF" ? "Nordväst Transport" : "Nordväst Transport HB",
+      orgNr: keepForm === "AB" ? "559123-4567" : keepForm === "EKF" ? "769612-3456" : "969712-3456",
       vatNr: "SE969712345601",
       bg: "BG 5412-8890",
       swish: "123 456 78 90",
@@ -7658,7 +7674,7 @@ Redan importerade pass, fakturor och bokföring påverkas inte.`))
     state.vouchers.push(buildInvoiceVoucher(inv1, state.nextVoucherNumber++));
     state.vouchers.push(buildInvoicePaymentVoucher(inv1, inv1.paidDate, state.nextVoucherNumber++));
     state.vouchers.push(buildExpenseVoucher(sample.expenses[0], state.nextVoucherNumber++));
-    if (keepForm !== "AB") {
+    if (keepForm !== "AB" && keepForm !== "EKF") {
       state.vouchers.push(buildPartnerTransferVoucher({
         partnerIndex: 0,
         partnerName: "Delägare 1",
