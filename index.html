@@ -64,21 +64,17 @@ body {
   scrollbar-width: thin;
   scrollbar-color: rgba(148,163,184,0.35) transparent;
 }
-.sidebar::-webkit-scrollbar,
-.nav-list::-webkit-scrollbar {
+.sidebar::-webkit-scrollbar {
   width: 6px;
 }
-.sidebar::-webkit-scrollbar-track,
-.nav-list::-webkit-scrollbar-track {
+.sidebar::-webkit-scrollbar-track {
   background: transparent;
 }
-.sidebar::-webkit-scrollbar-thumb,
-.nav-list::-webkit-scrollbar-thumb {
+.sidebar::-webkit-scrollbar-thumb {
   background: rgba(148,163,184,0.32);
   border-radius: 999px;
 }
-.sidebar::-webkit-scrollbar-thumb:hover,
-.nav-list::-webkit-scrollbar-thumb:hover {
+.sidebar::-webkit-scrollbar-thumb:hover {
   background: rgba(148,163,184,0.5);
 }
 
@@ -155,14 +151,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding-right: 2px;
-  margin: 0 -2px 12px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(148,163,184,0.3) transparent;
+  flex: 1 0 auto;
+  margin: 0 0 14px;
 }
 
 .nav-btn {
